@@ -204,6 +204,47 @@ API keys, model selection, theme, default tab, table page size, backup location.
 
 ---
 
+### Known issues & hardening (from 2026-12-01 code review, v0.11.2)
+
+Found by reading the code; not all reproduced in the running app. File references are in the gopherscout repo.
+
+**High priority**
+
+- **Escape database values in HTML.** Labels, descriptions, paths, ids and result values are interpolated into `innerHTML` templates and `data-*`/`title` attributes without escaping (object/edge/people tables, detail panel, export table, legends, map popups). A quote in a value breaks the markup; a hostile `.den` can inject script. With `csp: null` and `withGlobalTauri: true`, injected script can call any Tauri command (`write_den_yaml`, `update_*`, `save_file`). Add an `esc()` helper, sanitize external-ID `url_pattern` schemes (`javascript:`), and set a real CSP. Becomes critical if "Remote database access" is built.
+- **Null `created_by` breaks Objects search.** Inline edit can save NULL, then `obj.created_by.toLowerCase()` throws in `filterObjects` (`main.js` ~638, ~654) and the table stops filtering. The row also renders the text "null".
+- **People dropdown can silently clear `created_by`.** The inline `<select>` only preselects an exact `person_id` match (`main.js` ~974-981); if the stored value doesn't match, or `get_people` failed, it defaults to "— none —" and Enter saves NULL. Add the current value as an option, skip the save when unchanged, and surface `get_people` errors.
+- **Unreadable/invalid `den.yaml` is treated as an empty config.** `open_database` (`lib.rs` ~35-39) turns read and parse errors into `{}`; the next settings save (e.g. a zoom change) overwrites the user's file. Surface the error and refuse to write. `denSet` (`main.js` ~67-79) can also write a stub when the cache is null.
+
+**Medium priority**
+
+- **Set `busy_timeout` (~5 s) on every connection** (`db.rs` `Database::open`). With the default of 0, any read or write fails immediately with "database is locked" while gopheR (or another process) holds a write lock.
+- **Open read commands with `SQLITE_OPEN_READ_ONLY`.** Every command currently opens read-write with `CREATE`, so a moved/renamed den silently becomes a new 0-byte file, and `get_people` then panics on `columns[0]` (`db.rs` ~513).
+- **Safer backups before inline edits.** `backup_database` is a plain `fs::copy` of the main file (misses `-wal` contents if WAL is on) and names files to the second, so two backups can collide. Use SQLite's backup API or `VACUUM INTO`, with sub-second or unique names.
+- **Atomic `den.yaml` writes** (write temp file, then rename). Also preserves comments and key order, which the JSON round-trip currently drops. Serialize concurrent `write_den_yaml` calls.
+- **Restrict path arguments** to `save_file`, `read_den_yaml`, `write_den_yaml` and `open_database` (e.g. only the open den's sibling `den.yaml`).
+- **Detail panel races.** Rapid row clicks can leave the panel showing the wrong object (no request token in `showObjectDetails`/`showWorkflowDetails`/`showEdgeDetails`).
+- **Reset state on Close Den / open another.** `selectedObjectId`/`EdgeKey`/`WorkflowId`, integrity results, Leaflet instances and specs persist across dens; `loadAllSpecs` swallows errors so the previous den's specs can stay.
+- **Nullable columns read into non-Option Rust types** (`GopherResult.value`, `workflow_id`, `created_by`): one NULL row can make `get_objects`/`get_object_details` fail entirely.
+- **Inline edit loads People incorrectly.** Editing `created_by` before opening the People tab sets `allPeopleLoaded` without building the table, leaving that tab with no headers or "+ Add Person".
+- **Performance on large dens.** Debounce Objects search (rebuilds the whole tbody per keystroke); fix O(N²) integrity checks (`allObjects.some` inside filters, per-object BFS with `queue.shift`); stop recomputing export rows inside the sort comparator; fix `expandSetsForExport` (`includes` inside a filter).
+
+**Low priority**
+
+- Edit commands ignore the affected-row count, so editing a nonexistent id reports success.
+- Double-submit on inline edit (Enter then ✓, or Enter twice); the input isn't disabled while saving.
+- TSV export only quotes values containing a tab; newlines and `"` corrupt the file.
+- `querySelector` built from raw ids throws for ids containing `"` or `\`, so the row click does nothing.
+- Leaflet mini-map is not destroyed when navigating from a mapped object to an unmapped one.
+- Edge description lookup in `get_edge_details` ignores parent/child types (`LIMIT 1` by `edge_type`), unlike `get_all_specs`.
+- Table view and detail view pick the "latest" result differently (`workflow.created_at` + INNER JOIN vs `workflow_date` + LEFT JOIN) and can disagree.
+- `validate_gopher_schema` checks table names only; `result_table` silently falls back to `result`.
+- `loadDatabase` updates globals before `loadAllResults`/`loadAllFiles`, so a failure leaves the UI half-loaded.
+- Version numbers drift: only `tauri.conf.json` is bumped per release; `package.json` (0.9.6) and `Cargo.toml` (0.2.0) show in build logs. Consider making `Cargo.toml` the single source.
+- `.app` bundle identifier (`com.gopherscout.app`) ends in `.app`; Tauri warns about it.
+- README/DETAILS.md in gopheR still describe GopherScout as read-only (inline editing arrived in 0.11.0).
+
+---
+
 ### GitHub Actions build pipeline
 
 Automated cross-platform builds (macOS DMG, Windows MSI/EXE, Linux AppImage) triggered on version tags.
