@@ -74,49 +74,15 @@ instead of binary snapshots.
 
 ---
 
-### AI-assisted bundle generation
+## gopheR — Known issues & housekeeping
 
-Agent that reads a folder of bioinformatics tool outputs (coverage TSVs, CheckM tables, assembly stats)
-and a plain-English description of what was run, then drafts a gopheR bundle for review.
-Handles ID mapping, edge inference, and bulk row generation.
+Found while reviewing both repos on 2026-12-03.
 
----
-
-### `/prep-analysis` skill — provenance-aware data extraction
-
-A Claude Code custom command (`.claude/commands/prep-analysis.md`) that ships alongside a den and generates reproducible scripts for extracting data from the actual bioinformatics files tracked in the database.
-
-**What it does:**
-- User describes an extraction goal in plain English ("give me all protein sequences for K02678 for the ARW1 MAGs")
-- Agent queries the den to find matching objects and their file paths via `object_file`
-- Proposes a strategy for confirmation, then generates a self-contained Python or bash script with real paths hardcoded from the database
-- User copies the script to wherever the data lives and runs it
-
-**Why scripts, not direct execution:**
-Files may live on a remote server, HPC, or different filesystem than the den. A generated script is portable, reproducible, and auditable. The user can tweak it before running.
-
-**What the skill document embeds:**
-- Knowledge of common file roles and their formats (`kegg_annotation` TSV columns, `protein_fasta`, `gff`)
-- Standard extraction patterns (seqkit for FASTA extraction, awk/python for TSV parsing)
-- Header annotation conventions (prepend genome ID when merging sequences across objects)
-- SQL patterns for traversing the provenance graph to find the right files
-
-**Distinct from `/fill-bundle`:** fill-bundle ingests data in; prep-analysis extracts data out. Different mental model, separate skill.
-
-**Uncertainty tiers — the skill must be explicit about what it knows and doesn't:**
-
-- *Tier 1 — database-visible (agent checks before generating):* which objects have the required file roles registered, which don't. Always produce a coverage report first: "8 of 12 ARW1 MAGs have `kegg_annotation` files registered; the following 4 do not: ..."
-- *Tier 2 — unknown until runtime (built into generated script):* whether the file exists at the registered path, whether column headers match the expected format, whether the target KO appears at all. Scripts always include header validation with a clear error on mismatch, and produce a per-object summary log (hits found, file not found, unexpected format) alongside the output.
-- *Tier 3 — unknowable (stated explicitly):* file contents may have changed since ingestion; paths may be stale if files moved. The agent states this upfront.
-
-**Self-validating scripts — use database ground truth as runtime assertions:**
-
-Even when the exact output count can't be known ahead of time, the database provides anchors the script can assert against:
-- Number of input files processed should equal the count of registered files for the object set
-- Output should contain sequences from at most N objects (one locus tag per genome per KO, typically)
-- If file checksums are registered, validate them before parsing — a mismatch means the file changed since ingestion
-
-With richer provenance stored in gopheR (e.g., per-genome KO hit counts stored as result keys at annotation time), the assertions become exact: "output FASTA should contain exactly 16 sequences." This is a feedback loop — the more quantitative results are stored at ingest, the stronger the validation anchors available to prep-analysis scripts. Storing annotation statistics as results is therefore doubly valuable: browsable in GopherScout and usable as script assertions.
+- **Skill distribution is incomplete.** `update_den_skills()` (`R/den.R`) copies only `fill-bundle.md` into a den's `.claude/commands/`. The newer `fetch.md`, `gather.md` and `query-den.md` in `inst/.claude/commands/` never reach a den. Copy every `.md` in that directory, and check that `initialize_den()` installs them too.
+- **The two READMEs have drifted apart.** They're meant to share the ecosystem framing, but only gopheR's README has the three-layer table (gopheR / Den / GopherScout) and the Key Concepts. GopherScout's README is a feature and architecture reference that sends readers to gopheR for the overview, and gopheR's README still calls GopherScout a "Desktop GUI browser". Decide which sections are shared verbatim in both (e.g. tagline, layer table, Key Concepts, roadmap link), mark them so they're easy to keep in sync, and update them together.
+- **Placeholder author in DESCRIPTION.** `Authors@R` is still `person("First", "Last", ...)`.
+- **Overlapping extraction skills.** `fetch` and `gather` both pull data out of a den (`fetch` aggregates results/graph data, `gather` generates file-extraction scripts). Document when to use which in the README, or merge them.
+- **README doesn't mention the newer skills.** The quick start covers only `/fill-bundle`; add `/query-den`, `/fetch` and `/gather`.
 
 ---
 
@@ -194,7 +160,7 @@ Enables sharing a master database publicly without giving write access. No gophe
 - Handles cross-lineage queries that filter tokens can't express ("MAGs from samples that also have metabolomics data")
 - API key stored in `~/Library/Application Support/GopherScout/config.yaml`, entered once in Settings tab
 - Anthropic API called directly from JS via `fetch()`; no Rust proxy needed
-- Complementary to `/prep-analysis` skill: chat queries metadata, prep-analysis extracts file contents
+- Complementary to the `/gather` skill: chat queries metadata, gather extracts file contents
 
 ---
 
@@ -242,6 +208,7 @@ Found by reading the code; not all reproduced in the running app. File reference
 - Version numbers drift: only `tauri.conf.json` is bumped per release; `package.json` (0.9.6) and `Cargo.toml` (0.2.0) show in build logs. Consider making `Cargo.toml` the single source.
 - `.app` bundle identifier (`com.gopherscout.app`) ends in `.app`; Tauri warns about it.
 - README/DETAILS.md in gopheR still describe GopherScout as read-only (inline editing arrived in 0.11.0).
+- GopherScout README links to `gopheR/blob/main/ROADMAP.md`, but gopheR's default branch is `master`, so the link 404s.
 
 ---
 
